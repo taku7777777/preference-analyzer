@@ -1,0 +1,5 @@
+{
+  "env": {
+    "OTEL_RESOURCE_ATTRIBUTES": "workspace=preference-analyzer,work_type=main-dev"
+  }
+}

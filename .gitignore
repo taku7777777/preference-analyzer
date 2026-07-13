@@ -1,0 +1,8 @@
+# 蓄積データ（運用安定まで repo 直下 data/ で管理・git 追跡外。場所は PREF_ANALYZER_DATA で上書き可）
+data/*
+!data/.gitkeep
+__pycache__/
+*.pyc
+*.events.jsonl
+# 個人ローカル設定（絶対パス・個人の permission 等を含むためコミットしない）
+.claude/settings.local.json
