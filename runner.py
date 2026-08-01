@@ -11,7 +11,8 @@
 処理条件:
   - allowlist のプロジェクト dir 内の *.jsonl のみ
   - mtime が --min-idle 分より古い（書きかけ・実行中セッションを避ける）
-  - 台帳未登録 or mtime 更新あり（更新ありは --reprocess 指定時のみ再処理）
+  - error は失敗3回まで自動再試行、成長した skipped-thin は自動再処理
+  - done の mtime 更新は --reprocess 指定時のみ再処理
   - user 由来イベントが --min-events 件未満のセッションは skip 扱いで台帳に記録
 
 使い方:
@@ -77,29 +78,40 @@ def candidates(projects, ledger, min_idle_min, reprocess):
             if mtime > cutoff:
                 continue  # まだ動いている可能性 → 次回
             rec = ledger["sessions"].get(sid)
-            if rec and not (reprocess and rec.get("mtime") != mtime):
-                continue
+            if rec:
+                status = rec.get("status")
+                changed = rec.get("mtime") != mtime
+                if status == "error":
+                    if not reprocess and rec.get("attempts", 0) >= 3:
+                        continue
+                elif status == "skipped-thin":
+                    if not changed:
+                        continue
+                elif not (reprocess and changed):
+                    continue
             out.append((sid, path, proj, mtime))
     return sorted(out, key=lambda x: x[3])
 
 
 def process_session(sid, path, proj, mtime, ledger, model, min_events, dry_run):
-    events = transcript_reader.read(path)
-    if events:  # sentinel セッション（空）には編集信号検出も不要
-        events = sorted(events + edit_signals.read(path), key=lambda e: e["seq"])
-    n_user = sum(1 for e in events if e["kind"] in ("user_text", "choice", "edit_marker", "edit_diff"))
-    if n_user < min_events:
-        if not dry_run:
-            ledger["sessions"][sid] = {"project": proj, "mtime": mtime, "status": "skipped-thin",
-                                       "n_events": n_user, "processed_at": now_iso()}
-        return ("skip", 0)
-    if dry_run:
-        return ("would-extract", n_user)
-    ev_path = config.data_path(f"{sid}.events.jsonl")
-    with open(ev_path, "w", encoding="utf-8") as f:
-        for e in events:
-            f.write(json.dumps(e, ensure_ascii=False) + "\n")
     try:
+        events = transcript_reader.read(path)
+        if events:  # sentinel セッション（空）には編集信号検出も不要
+            events = sorted(events + edit_signals.read(path), key=lambda e: e["seq"])
+        n_user = sum(1 for e in events
+                     if e["kind"] in ("user_text", "choice", "edit_marker", "edit_diff", "rejection"))
+        if n_user < min_events:
+            if not dry_run:
+                ledger["sessions"][sid] = {
+                    "project": proj, "mtime": mtime, "status": "skipped-thin",
+                    "n_events": n_user, "processed_at": now_iso()}
+            return ("skip", 0)
+        if dry_run:
+            return ("would-extract", n_user)
+        ev_path = config.data_path(f"{sid}.events.jsonl")
+        with open(ev_path, "w", encoding="utf-8") as f:
+            for e in events:
+                f.write(json.dumps(e, ensure_ascii=False) + "\n")
         obs = extract.extract(ev_path, session=sid, model=model)
         n_new = extract.append_observations(obs)
         ledger["sessions"][sid] = {"project": proj, "mtime": mtime, "status": "done",
@@ -107,8 +119,12 @@ def process_session(sid, path, proj, mtime, ledger, model, min_events, dry_run):
                                    "processed_at": now_iso()}
         return ("done", n_new)
     except Exception as e:
-        ledger["sessions"][sid] = {"project": proj, "mtime": mtime, "status": "error",
-                                   "error": str(e)[:300], "processed_at": now_iso()}
+        if not dry_run:
+            prev = ledger["sessions"].get(sid, {})
+            ledger["sessions"][sid] = {
+                "project": proj, "mtime": mtime, "status": "error",
+                "attempts": prev.get("attempts", 0) + 1,
+                "error": str(e)[:300], "processed_at": now_iso()}
         return ("error", 0)
 
 

@@ -39,7 +39,8 @@ def render_block(prefs):
     for dim in sorted(by_dim):
         for p in by_dim[dim]:
             ctx = "" if p["contexts"] == ["global"] else f"（{','.join(p['contexts'])}）"
-            lines.append(f"- {p['statement']}{ctx}")
+            statement = p["statement"].replace("<!--", "").replace("-->", "")
+            lines.append(f"- {statement}{ctx}")
     lines += ["", MARK_END, ""]
     return "\n".join(lines)
 

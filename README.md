@@ -35,29 +35,35 @@ metrics/     効果測定: 修正率・やり直し率の推移（未実装・Ph
 ```bash
 # 日常運用はこれ1本: 未処理セッションを走査 → 抽出 → 集約 → 注入ブロック更新
 python3 runner.py            # --dry-run で対象確認 / --limit N / --min-idle 分
-# 抽出器は claude -p（headless・ローカル完結）。抽出→ data/observations.jsonl へ追記
+# error は失敗回数3回まで処理対象。成長した skipped-thin は自動的に再処理
+# 抽出器は claude -p（headless）。抽出→ data/observations.jsonl へ追記
 
 # needs_review をピンポイントで人が確定/却下（決定#2）
 python3 3-apply/review.py                   # 一覧
-python3 3-apply/review.py --confirm <key>   # 適用へ昇格（要 aggregate 再実行）
+python3 3-apply/review.py --confirm <key>   # 適用へ昇格（profile / 注入ブロックも自動更新）
 
 # SessionStart hook の登録（ユーザーが自分で実行。Claude からのグローバル設定変更は不可）
 python3 3-apply/install_hook.py
 ```
 
 ### 信号源（1-signals/）
-- `transcript_reader.py` — user 発話 / AskUserQuestion 選択 / 編集マーカー / 画像添付
+- `transcript_reader.py` — user 発話 / AskUserQuestion 選択 / ツール拒否・実行中断 / 画像添付 /
+  `edited_text_file` attachment によるエディタ直接編集マーカー（ファイル名＋編集後スニペット）。
+  旧形式の編集通知文言による推測検出は行わない
 - `edit_signals.py` — **エディタ直接編集の diff**（最上位信号）。Claude の Write/Edit 結果に残る
   `originalFile`（変更直前の全文）と「Claude が最後に書いた内容」を時系列照合し、
-  セッション中のユーザー修正を正確な帰属付きで unified diff 化する
+  セッション中のユーザー修正を unified diff 化する。Bash・サブエージェント・MultiEdit のように
+  適用結果を再現できない操作では追跡を破棄し、Claude 側の変更をユーザーへ誤帰属しない
 
 ## 設計の要点
 - **保存(独立 profile) と 適用(projection) を分離**。適用は SessionStart hook（confirmed のみ注入）。
 - **基本自動・高影響/低確度のみ人確認**（`needs_review`）。confirmed への自動昇格は
   「confidence>=0.7 かつ impact!=high かつ **2セッション以上で支持**」。90日以上更新のない選好は確度減衰。
+  prefers / avoids が混在する選好は `contradicted` として人レビューへ送る。
 - **信号はユーザー由来のみ**（Claude 自身の出力は選好源にしない＝自己強化バイアス回避）。
   抽出用 headless セッションは sentinel＋cwd 分離で観測対象から除外（自己参照ループ防止）。
-- ローカル完結（transcript は機微。抽出も claude -p で完結し外部サービスに出さない）。
+- transcript 抜粋は抽出時に `claude -p` 経由で Anthropic API に送られる
+  （Claude Code が既に送信している範囲を超えず、第三者サービスには出さない）。
 
 ## 次（Phase 2）
 - 効果測定（metrics/）: covered 次元での修正率・やり直し率の推移。

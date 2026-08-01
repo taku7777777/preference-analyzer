@@ -4,5 +4,6 @@ data/*
 __pycache__/
 *.pyc
 *.events.jsonl
+.DS_Store
 # 個人ローカル設定（絶対パス・個人の permission 等を含むためコミットしない）
 .claude/settings.local.json

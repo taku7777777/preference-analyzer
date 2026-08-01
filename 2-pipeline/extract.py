@@ -40,6 +40,10 @@ observation として抽出し、**JSON 配列のみ**を出力せよ（前置�
 - 一度きり・弱い根拠は confidence を低く（0.5 前後）。choice / edit 由来は強い信号
 - kind=edit_diff は「Claude が書いた内容をユーザーがエディタで直接修正した diff」＝**最上位信号**。
   何をどう直したか（削った/言い換えた/構造を変えた）から選好を読み取り、kind は "edit" とする
+- kind=edit_marker は「ユーザーがエディタでファイルを直接編集した通知（ファイル名＋編集後スニペット）」
+  ＝**最上位信号**。編集後の内容から選好を読み取り、kind は "edit" とする
+- kind=rejection はツール実行の拒否・実行の中断。何を拒否したかの文脈が薄い場合は単独で
+  選好化せず、前後の user_text と組み合わせて解釈し、kind は "rejection" とする
 - そのセッション固有の作業指示（「Xを直して」等）は選好ではない。**セッションを跨いで
   再現しそうな一般傾向だけ**を抽出する
 - 同じ趣旨は既存の pref_key に揃える（下の「既存 pref_key」参照。無ければ新設: kebab-case）
@@ -62,16 +66,31 @@ def existing_pref_keys():
     p = config.data_path("observations.jsonl")
     if not os.path.exists(p):
         return []
+    rows = []
+    for n, line in enumerate(open(p, encoding="utf-8"), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise TypeError("object ではありません")
+            rows.append(row)
+        except (json.JSONDecodeError, TypeError) as e:
+            print(f"[extract] 警告: observations.jsonl の壊れた行をスキップ (L{n}: {e})",
+                  file=sys.stderr)
     keys = {}
-    for l in open(p, encoding="utf-8"):
-        if l.strip():
-            o = json.loads(l)
-            keys[o["pref_key"]] = o["statement"]
+    for o in reversed(rows):
+        key, statement = o.get("pref_key"), o.get("statement")
+        if isinstance(key, str) and isinstance(statement, str) and key not in keys:
+            keys[key] = statement
+            if len(keys) >= 60:
+                break
     return sorted(f"{k}: {s}" for k, s in keys.items())
 
 
 def build_request(events):
-    keep = [e for e in events if e["kind"] in ("user_text", "choice", "edit_marker", "edit_diff")
+    keep = [e for e in events
+            if e["kind"] in ("user_text", "choice", "edit_marker", "edit_diff", "rejection")
             and not e.get("text", "").startswith("[Image: source")]
     n_img = sum(1 for e in events if e["kind"] == "attachment")
     lines = [f"[{i}|{e['kind']}] " + " ".join(e.get("text", "").split())[:600]
@@ -86,10 +105,30 @@ def build_request(events):
 
 def parse_json_array(text):
     """応答から JSON 配列を取り出す（コードフェンス・前置きに耐性）。"""
-    m = re.search(r"\[.*\]", text, re.S)
-    if not m:
-        raise ValueError(f"JSON 配列が見つからない: {text[:200]!r}")
-    return json.loads(m.group(0))
+    try:
+        value = json.loads(text)
+        if isinstance(value, list):
+            return value
+    except (json.JSONDecodeError, TypeError):
+        pass
+    for fenced in re.findall(r"```json\s*(.*?)```", text, re.S | re.I):
+        try:
+            value = json.loads(fenced)
+            if isinstance(value, list):
+                return value
+        except json.JSONDecodeError:
+            pass
+    decoder = json.JSONDecoder()
+    for i, char in enumerate(text):
+        if char != "[":
+            continue
+        try:
+            value, _ = decoder.raw_decode(text[i:])
+            if isinstance(value, list):
+                return value
+        except json.JSONDecodeError:
+            pass
+    raise ValueError(f"JSON 配列が見つからない: {text[:200]!r}")
 
 
 def call_claude(prompt, model=None, timeout=300):
@@ -111,17 +150,37 @@ def obs_id(session, pref_key, statement):
 
 def normalize(raw, session):
     """LLM 出力 1 件を observation に正規化。不正なら None。"""
+    if not isinstance(raw, dict):
+        return None
     try:
+        pref_key, statement = raw.get("pref_key"), raw.get("statement")
+        if (not isinstance(pref_key, str) or not pref_key.strip()
+                or not isinstance(statement, str) or not statement.strip()):
+            return None
         dim = raw["dim"] if raw["dim"] in DIMS else "process"
-        kind = raw.get("kind") or raw.get("source", {}).get("kind") or "instruction"
+        source = raw.get("source") if isinstance(raw.get("source"), dict) else {}
+        kind = raw.get("kind") or source.get("kind") or "instruction"
+        kind = kind if isinstance(kind, str) else "instruction"
+        try:
+            confidence = float(raw.get("confidence", 0.5))
+        except (TypeError, ValueError):
+            confidence = 0.5
+        context = raw.get("context", "global")
+        if isinstance(context, list):
+            context = ",".join(str(x) for x in context)
+        elif not isinstance(context, str):
+            context = "global"
+        evidence = raw.get("evidence", "")
+        if not isinstance(evidence, str):
+            evidence = json.dumps(evidence, ensure_ascii=False)
         o = {
-            "id": obs_id(session, raw["pref_key"], raw["statement"]),
-            "dim": dim, "pref_key": raw["pref_key"], "statement": raw["statement"],
+            "id": obs_id(session, pref_key, statement),
+            "dim": dim, "pref_key": pref_key, "statement": statement,
             "direction": raw.get("direction", "prefers"),
-            "evidence": raw.get("evidence", ""),
-            "confidence": max(0.0, min(1.0, float(raw.get("confidence", 0.5)))),
+            "evidence": evidence,
+            "confidence": max(0.0, min(1.0, confidence)),
             "impact": raw.get("impact") if raw.get("impact") in ("low", "med", "high") else "med",
-            "context": raw.get("context", "global"),
+            "context": context,
             "source": {"session": session, "kind": kind},
         }
         return o
@@ -148,9 +207,23 @@ def append_observations(obs):
     path = config.data_path("observations.jsonl")
     seen = set()
     if os.path.exists(path):
-        seen = {json.loads(l)["id"] for l in open(path, encoding="utf-8") if l.strip()}
+        for n, line in enumerate(open(path, encoding="utf-8"), 1):
+            if not line.strip():
+                continue
+            try:
+                seen.add(json.loads(line)["id"])
+            except (json.JSONDecodeError, KeyError, TypeError) as e:
+                print(f"[extract] 警告: observations.jsonl の壊れた行をスキップ (L{n}: {e})",
+                      file=sys.stderr)
     new = [o for o in obs if o["id"] not in seen]
+    needs_newline = os.path.exists(path) and os.path.getsize(path) > 0
+    if needs_newline:
+        with open(path, "rb") as f:
+            f.seek(-1, os.SEEK_END)
+            needs_newline = f.read(1) != b"\n"
     with open(path, "a", encoding="utf-8") as f:
+        if needs_newline and new:
+            f.write("\n")
         for o in new:
             f.write(json.dumps(o, ensure_ascii=False) + "\n")
     return len(new)

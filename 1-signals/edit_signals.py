@@ -3,15 +3,15 @@
 
 原理: Claude の Write/Edit の toolUseResult には originalFile（変更直前の全文）が残る。
 「Claude が最後に書いた内容」と「次に観測された同ファイルの直前状態」が食い違えば、
-その差分はセッション中に**ユーザー（または linter）がエディタで直接変えた部分**。
-Claude 自身の編集は tool 呼び出しとして追跡できるので、帰属が正確に取れる。
+その差分はセッション中に**ユーザーがエディタで直接変えた部分**。
+Bash / サブエージェントなど変更内容を再現できない操作では追跡状態を破棄し、誤帰属を防ぐ。
 
 観測ポイント（同一 transcript 内・ファイルごとに時系列で照合）:
   - Edit  結果: originalFile = 直前状態 / 適用後 = originalFile に old→new を適用
   - Write 結果: originalFile = 直前状態 / 適用後 = content
   - Read  結果: 全文読取なら直前状態として使える
 
-出力イベント: {"seq", "ts", "kind": "edit_diff", "path", "text": unified diff}
+出力イベント: {"seq", "ts", "kind": "edit_diff", "has_image": false, "path", "text": unified diff}
 ※ セッション終了後の編集（disk との比較）は帰属が曖昧なため扱わない（Phase 2 検討）。
 
 使い方: python3 1-signals/edit_signals.py <transcript.jsonl>   # 検出結果を表示
@@ -41,7 +41,8 @@ def read(transcript_path):
         """ファイルの「直前状態」を観測。Claude が最後に書いた内容と違えばユーザー編集。"""
         k = known.get(path)
         if k and k["author"] == "claude" and before is not None and before != k["content"]:
-            events.append({"seq": seq, "ts": ts, "kind": "edit_diff", "path": path,
+            events.append({"seq": seq, "ts": ts, "kind": "edit_diff", "has_image": False,
+                           "path": path,
                            "text": f"{os.path.basename(path)} へのユーザー直接編集:\n"
                                    + _diff(k["content"], before, path)})
 
@@ -58,7 +59,14 @@ def read(transcript_path):
             if not isinstance(tur, dict):
                 continue
             ts = d.get("timestamp")
-            if "oldString" in tur and "filePath" in tur:  # Edit
+            if "stdout" in tur or "agentId" in tur:  # Bash / サブエージェントは任意ファイルを変更可能
+                known.clear()
+            elif "edits" in tur and "filePath" in tur:  # MultiEdit（適用結果は再現しない）
+                path, before = tur["filePath"], tur.get("originalFile")
+                if before is not None:
+                    observe_before(path, before, i, ts)
+                known.pop(path, None)
+            elif "oldString" in tur and "filePath" in tur:  # Edit
                 path, before = tur["filePath"], tur.get("originalFile")
                 observe_before(path, before, i, ts)
                 if before is not None:
