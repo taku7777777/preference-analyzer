@@ -1,7 +1,7 @@
 # preference-analyzer
 
 日々の Claude Code とのやり取りから**ユーザーの好み・判断軸を学習**し、提案や進め方を
-ユーザーに寄せる。目的は [goal.md](goal.md)、設計は [design.md](design.md)。
+ユーザーに寄せる。目的は [goal.md](docs/records/goal.md)(凍結された課題認識)、設計は [design.md](design.md)。
 
 ## 層別構成（1→2→3 の処理順）
 

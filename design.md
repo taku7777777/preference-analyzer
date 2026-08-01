@@ -1,6 +1,6 @@
 # preference-analyzer — 構成と計画
 
-## 0. 目的（goal.md の要約）
+## 0. 目的（[goal.md](docs/records/goal.md) の要約）
 
 日々の Claude Code 等とのやり取りから**ユーザーの好み・判断軸を継続的に学習**し、
 提案や進め方をユーザーに寄せて、業務を快適にする。信号は対話だけでなく
@@ -138,7 +138,9 @@ user-level 登録は Claude の権限外のため `3-apply/install_hook.py` を�
 
 ```
 preference-analyzer/
-├── goal.md / design.md
+├── design.md
+├── docs/records/   時点の記録（goal.md ほか。artifact-policy 第7版）
+├── work/           作業中間物（タスク単位・権威なし）
 ├── 1-signals/     L1 抽出: transcript / エディタ編集 → 生信号レコード
 │   ├── transcript_reader.py   # ~/.claude/projects/*.jsonl を読む
 │   ├── edit_signals.py        # file-history-snapshot / git diff で「本人が直した箇所」
