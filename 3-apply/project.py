@@ -11,7 +11,7 @@ needs_review は載せない（角度が上がってから）。
 将来: 3-apply/sessionstart_hook.sh がこの stdout を SessionStart で注入し、
 文脈(context)で絞り込む。今は confirmed 全件を出す。
 """
-import json, sys, os, argparse
+import json, sys, os, argparse, re
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import config
 
@@ -27,6 +27,23 @@ def load_profile():
 def applied_prefs(prefs):
     return [p for p in prefs if p["status"] == "confirmed"]
 
+
+def normalize_contexts(contexts):
+    """自由記述 context を頻度順のタグ（最大3件）に正規化する。"""
+    counts = {}
+    first_seen = {}
+    for context in contexts:
+        for token in re.split(r"[,/|、\s]+", context):
+            token = token.strip().lower()
+            if not token or token == "global":
+                continue
+            if token not in counts:
+                counts[token] = 0
+                first_seen[token] = len(first_seen)
+            counts[token] += 1
+    return sorted(counts, key=lambda token: (-counts[token], first_seen[token]))[:3]
+
+
 def render_block(prefs):
     ap = applied_prefs(prefs)
     lines = [MARK_BEGIN,
@@ -38,7 +55,8 @@ def render_block(prefs):
         by_dim.setdefault(p["dim"], []).append(p)
     for dim in sorted(by_dim):
         for p in by_dim[dim]:
-            ctx = "" if p["contexts"] == ["global"] else f"（{','.join(p['contexts'])}）"
+            contexts = normalize_contexts(p["contexts"])
+            ctx = f"（{','.join(contexts)}）" if contexts else ""
             statement = p["statement"].replace("<!--", "").replace("-->", "")
             lines.append(f"- {statement}{ctx}")
     lines += ["", MARK_END, ""]
