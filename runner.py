@@ -121,10 +121,11 @@ def process_session(sid, path, proj, mtime, ledger, model, min_events, dry_run):
     except Exception as e:
         if not dry_run:
             prev = ledger["sessions"].get(sid, {})
+            error = " ".join(str(e).splitlines())[:300]
             ledger["sessions"][sid] = {
                 "project": proj, "mtime": mtime, "status": "error",
                 "attempts": prev.get("attempts", 0) + 1,
-                "error": str(e)[:300], "processed_at": now_iso()}
+                "error": error, "processed_at": now_iso()}
         return ("error", 0)
 
 
@@ -151,8 +152,10 @@ def main():
     total_new, done, errors = 0, 0, 0
     for sid, path, proj, mtime in cands[:a.limit]:
         status, n = process_session(sid, path, proj, mtime, ledger, a.model, a.min_events, a.dry_run)
+        error_detail = ledger["sessions"].get(sid, {}).get("error", "") if status == "error" else ""
         print(f"  [{status}] {proj.split('-')[-1]}/{sid[:8]} " +
-              (f"(+{n} obs)" if status == "done" else f"({n} events)" if n else ""))
+              (f"(+{n} obs)" if status == "done" else f"({n} events)" if n else
+               f"{error_detail}"))
         if status == "done":
             done += 1; total_new += n
         elif status == "error":

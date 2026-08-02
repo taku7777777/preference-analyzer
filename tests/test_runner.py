@@ -57,3 +57,25 @@ def test_process_session_records_reader_errors_and_increments_attempts(tmp_path,
     assert ledger["sessions"]["sid"]["status"] == "error"
     assert ledger["sessions"]["sid"]["attempts"] == 2
     assert ledger["sessions"]["sid"]["error"] == "broken transcript"
+
+
+def test_main_logs_error_reason(monkeypatch, capsys):
+    ledger = {"sessions": {}}
+    monkeypatch.setattr(runner, "load_sources", lambda: ["project"])
+    monkeypatch.setattr(runner, "load_ledger", lambda: ledger)
+    monkeypatch.setattr(
+        runner, "candidates",
+        lambda *args, **kwargs: [("session-id", "/transcript.jsonl", "project", 123.0)])
+
+    def fail_session(sid, path, proj, mtime, current_ledger, *args):
+        current_ledger["sessions"][sid] = {
+            "status": "error", "error": "claude -p failed (1): stdout=Not logged in"}
+        return ("error", 0)
+
+    monkeypatch.setattr(runner, "process_session", fail_session)
+    monkeypatch.setattr(runner, "save_ledger", lambda _: None)
+    monkeypatch.setattr(runner.sys, "argv", ["runner.py"])
+
+    runner.main()
+
+    assert "[error] project/session- claude -p failed (1): stdout=Not logged in" in capsys.readouterr().out

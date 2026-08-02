@@ -44,7 +44,16 @@ python3 3-apply/review.py --confirm <key>   # 適用へ昇格（profile / 注入
 
 # SessionStart hook の登録（ユーザーが自分で実行。Claude からのグローバル設定変更は不可）
 python3 3-apply/install_hook.py
+
+# 定期実行の登録（同上。0/6/12/18 時の 15 分に runner.py を回す）
+python3 install_schedule.py                 # --uninstall で解除
+launchctl kickstart -p gui/$(id -u)/com.preference-analyzer.runner   # 即時実行で動作確認
 ```
+
+**定期実行に cron を使ってはいけない。** macOS の cron から起動した `claude -p` は認証情報を
+解決できず `Not logged in` で即終了する（USER 環境変数を補っても解決しない）。
+LaunchAgent はユーザーの GUI セッション内で動くため認証が通る。
+経緯と実測は `docs/records/2026-08-02-cron-auth-failure.md`。
 
 ### 信号源（1-signals/）
 - `transcript_reader.py` — user 発話 / AskUserQuestion 選択 / ツール拒否・実行中断 / 画像添付 /
@@ -68,4 +77,4 @@ python3 3-apply/install_hook.py
 ## 次（Phase 2）
 - 効果測定（metrics/）: covered 次元での修正率・やり直し率の推移。
 - 矛盾・進化の扱い（retire）、文脈別 projection（セッションの文脈に合う選好だけ注入）。
-- 定期実行（cron / schedule）。セッション終了後の編集（disk 比較）の帰属付け。
+- 注入ブロックの意味的マージ（重複する選好の統合）。セッション終了後の編集（disk 比較）の帰属付け。

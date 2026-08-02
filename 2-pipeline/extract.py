@@ -21,7 +21,7 @@ id は「セッション+pref_key+statement」のハッシュ（再実行して�
   python3 2-pipeline/extract.py <events.jsonl> [--model M] [--print-request]
     # 既定: claude -p で抽出し <data>/observations.jsonl へ追記（既存 id はスキップ）
 """
-import json, sys, os, argparse, hashlib, subprocess, re
+import json, sys, os, argparse, hashlib, subprocess, re, getpass
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import config
 
@@ -136,10 +136,21 @@ def call_claude(prompt, model=None, timeout=300):
     if model:
         cmd += ["--model", model]
     env = {**os.environ, "PREF_ANALYZER_NO_INJECT": "1"}  # 自己注入（hook）を無効化
+    if not env.get("USER"):
+        try:
+            env["USER"] = getpass.getuser()
+        except Exception:
+            pass
     r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                        timeout=timeout, cwd=config.data_dir(), env=env)
     if r.returncode != 0:
-        raise RuntimeError(f"claude -p failed ({r.returncode}): {r.stderr[:400]}")
+        details = []
+        if r.stderr:
+            details.append(f"stderr={r.stderr[:400]}")
+        if r.stdout:
+            details.append(f"stdout={r.stdout[:400]}")
+        suffix = f": {' / '.join(details)}" if details else ""
+        raise RuntimeError(f"claude -p failed ({r.returncode}){suffix}")
     return r.stdout
 
 

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,6 +48,59 @@ def test_parse_json_array_accepts_supported_shapes(text):
 def test_parse_json_array_rejects_invalid_input():
     with pytest.raises(ValueError):
         extract.parse_json_array("[note] 配列はありません")
+
+
+@pytest.mark.parametrize("initial_user", [None, ""])
+def test_call_claude_fills_missing_or_empty_user(tmp_path, monkeypatch, initial_user):
+    if initial_user is None:
+        monkeypatch.delenv("USER", raising=False)
+    else:
+        monkeypatch.setenv("USER", initial_user)
+    monkeypatch.setattr(extract.getpass, "getuser", lambda: "cron-user")
+    monkeypatch.setattr(extract.config, "data_dir", lambda: str(tmp_path))
+    captured = {}
+
+    def fake_run(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(extract.subprocess, "run", fake_run)
+
+    assert extract.call_claude("prompt") == "[]"
+    assert captured["env"]["USER"] == "cron-user"
+
+
+def test_call_claude_continues_when_user_lookup_fails(tmp_path, monkeypatch):
+    monkeypatch.delenv("USER", raising=False)
+    monkeypatch.setattr(
+        extract.getpass, "getuser",
+        lambda: (_ for _ in ()).throw(OSError("user lookup failed")))
+    monkeypatch.setattr(extract.config, "data_dir", lambda: str(tmp_path))
+    captured = {}
+
+    def fake_run(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(extract.subprocess, "run", fake_run)
+
+    assert extract.call_claude("prompt") == "[]"
+    assert "USER" not in captured["env"]
+
+
+def test_call_claude_includes_stdout_only_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(extract.config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(
+        extract.subprocess, "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="Not logged in · Please run /login", stderr=""))
+
+    with pytest.raises(RuntimeError) as exc_info:
+        extract.call_claude("prompt")
+
+    message = str(exc_info.value)
+    assert "stdout=Not logged in · Please run /login" in message
+    assert "stderr=" not in message
 
 
 def test_append_observations_skips_broken_line(tmp_path, monkeypatch, capsys):
