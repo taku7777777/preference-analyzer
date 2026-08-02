@@ -17,12 +17,21 @@ import config
 
 MARK_BEGIN = "<!-- BEGIN preference-analyzer (auto-generated; do not edit by hand) -->"
 MARK_END = "<!-- END preference-analyzer -->"
+MERGES = "merges.json"
 
 def load_profile():
     p = config.data_path("profile.json")
     if not os.path.exists(p):
         return []
     return json.load(open(p, encoding="utf-8"))["preferences"]
+
+
+def load_merges():
+    p = config.data_path(MERGES)
+    if not os.path.exists(p):
+        return {}
+    return json.load(open(p, encoding="utf-8"))
+
 
 def applied_prefs(prefs):
     return [p for p in prefs if p["status"] == "confirmed"]
@@ -44,8 +53,45 @@ def normalize_contexts(contexts):
     return sorted(counts, key=lambda token: (-counts[token], first_seen[token]))[:3]
 
 
-def render_block(prefs):
-    ap = applied_prefs(prefs)
+def merge_prefs(prefs, merges):
+    """confirmed 選好に人手の意味的マージを projection として適用する。"""
+    confirmed = applied_prefs(prefs)
+    if not merges:
+        return confirmed
+    confirmed_by_key = {p["pref_key"]: p for p in confirmed}
+    merge_by_key = {}
+    for merge_id, merge in merges.items():
+        for key in merge.get("pref_keys", []):
+            merge_by_key.setdefault(key, merge_id)
+
+    out = []
+    emitted = set()
+    for pref in confirmed:
+        merge_id = merge_by_key.get(pref["pref_key"])
+        if merge_id is None:
+            out.append(pref)
+            continue
+        if merge_id in emitted:
+            continue
+        emitted.add(merge_id)
+        merge = merges[merge_id]
+        members = [confirmed_by_key[key] for key in merge.get("pref_keys", [])
+                   if key in confirmed_by_key]
+        if not members:
+            continue
+        out.append({
+            "pref_key": merge_id,
+            "statement": merge["statement"],
+            "dim": merge["dim"],
+            "contexts": [context for member in members
+                         for context in member.get("contexts", [])],
+            "status": "confirmed",
+        })
+    return out
+
+
+def render_block(prefs, merges=None):
+    ap = merge_prefs(prefs, merges or {})
     lines = [MARK_BEGIN,
              "## ユーザーの好み・進め方（preference-analyzer が学習）",
              f"<!-- {len(ap)} 件・profile.json 由来。更新は `python3 3-apply/project.py` -->",
@@ -67,8 +113,9 @@ def main():
     ap.add_argument("--target", choices=["block", "stdout"], default="block")
     a = ap.parse_args()
     prefs = load_profile()
-    block = render_block(prefs)
-    n = len(applied_prefs(prefs))
+    projected = merge_prefs(prefs, load_merges())
+    block = render_block(projected)
+    n = len(projected)
     if a.target == "stdout":
         if n:  # 0 件なら何も注入しない（SessionStart hook 用）
             print(block)

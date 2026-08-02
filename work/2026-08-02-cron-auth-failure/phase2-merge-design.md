@@ -58,12 +58,43 @@ confirmed 50件を claude -p に渡し、意味的に同一の選好クラスタ
 
 **dim をまたぐマージが必須**（役割分担クラスタは autonomy と process に分裂している）。
 
-見込み: 53 → 38〜41項目。statement 部 6,329 → 約4,600 bytes。
+### 採用したマージ（11キー → 5項目）— **ユーザー承認待ち**
 
-**Step1 実測 + Step2 見込み: 11,095 → 8,170（実測）→ 約6,400 bytes／53 → 約40項目**
+統合対象はすべて `review-decisions.json` で人が confirmed にした選好なので、
+代表 statement も人の承認を経るまで確定しない。
 
-（当初の「−58%」見込みは障害復旧前の 50項目/10,714 bytes を基準にしたもの。
-復旧で obs が 831件・confirmed 53項目に増えたため基準が動いている）
+| merge_id | 統合前（support） | 代表 statement |
+|---|---|---|
+| `role-split` | `unified-workflow-pattern`(33) / `delegation-model`(24) / `delegate-detail-decisions`(8) | 計画・設計・レビューは Claude、実装は Codex(MCP) と役割を分離し、実装の細部判断はコードエージェント/サブエージェントに一任する |
+| `options-with-recommendation` | `recommended-plus-alternatives`(43) / `explicit-option-enumeration`(8) | 選択肢を示すときは推奨案を明示して列挙する。ユーザーはその推奨案を速やかに採択して進行する |
+| `user-runs-and-verifies` | `self-run-manual-steps`(25) / `verify-by-doing`(20) | git・docker など環境依存コマンドと妥当性の検証はユーザー自身がターミナルで実行し、結果を報告してから次に進む |
+| `concise-output` | `concise-information-display`(12) / `concise-naming`(6) | 情報過多を排除し必須情報に絞る。命名・表記も短く意味が伝わる形にし、冗長・自明な情報は削る |
+| `handoff-continuity` | `future-proof-ai-era`(17) / `reference-model-driven-learning`(8) | 後続セッションが参照できる形でドキュメント化し、ハンドオフファイルからコンテキストを引き継いで継続する |
+
+**`discuss-ambiguous`(23) は当初 `options-with-recommendation` に含めていたが外した。**
+「一方的に決めず相談して進める」は Claude への指示、「推奨案を速やかに採択する」はユーザー側の行動で、
+主語が違う。1文に融合すると「Claude が自分の推奨を自分で採択する」と読めてしまうため、独立させる。
+
+**実測（2026-08-02）: 8,170 → 7,402 bytes / 53 → 47項目（−9%）**
+（`discuss-ambiguous` を含む12キー版なら 7,256 bytes / 46項目 だったが、上記の理由で採らない）
+
+検証（`data/CLAUDE.preferences.md` を実際に読んで確認）:
+統合元11件の元 statement は0回・代表 statement は各1回・ヘッダ件数と実項目数が一致・
+`discuss-ambiguous` は独立項目として1回・`profile.json` の confirmed は53件のまま（projection のみ）。
+
+当初「50 → 35〜38項目」と見込んだが、53件を1件ずつ精査した結果、
+**確度の高い重複クラスタは5つ（12キー → 5項目）しか無かった**。
+下表のうち上位4つに加え `handoff-continuity`（`future-proof-ai-era` +
+`reference-model-driven-learning`）を採用。
+
+マージを見送ったもの（近いが別物）:
+- `evidence-driven-verify`（実物を見て判断）と `visual-evidence-preference`（画像証拠で示す）— 方向が逆
+- `sequential-validation-before-phase-advance` / `gate-first-implementation` / `incremental-scope`
+  — 「検証まで進まない」「構造を先に決める」「小さく刻む」は別々の規律
+- `scrutinize-existing`（実装後の充足性確認）と `independent-review-verify`（多角的検証）— 手法が違う
+
+**知見: 注入ブロックの肥大は意味的重複より描画バグの寄与が大きかった**（Step1 −26% > Step2 −11%）。
+「50項目もあるのは重複のせい」という当初の見立ては、実測すると外れていた。
 
 ## 設計判断（要合意）
 
