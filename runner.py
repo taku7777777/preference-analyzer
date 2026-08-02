@@ -150,22 +150,41 @@ def main():
           f"処理済み {len(ledger['sessions'])} 件）")
 
     total_new, done, errors = 0, 0, 0
+    consecutive_errors = 0
+    error_attempts_before = {}
+    processed = 0
     for sid, path, proj, mtime in cands[:a.limit]:
+        attempts_before = ledger["sessions"].get(sid, {}).get("attempts", 0)
         status, n = process_session(sid, path, proj, mtime, ledger, a.model, a.min_events, a.dry_run)
+        processed += 1
         error_detail = ledger["sessions"].get(sid, {}).get("error", "") if status == "error" else ""
         print(f"  [{status}] {proj.split('-')[-1]}/{sid[:8]} " +
               (f"(+{n} obs)" if status == "done" else f"({n} events)" if n else
                f"{error_detail}"))
         if status == "done":
             done += 1; total_new += n
-        elif status == "error":
+        if status == "error":
             errors += 1
+            consecutive_errors += 1
+            if not a.dry_run:
+                error_attempts_before[sid] = attempts_before
+        else:
+            consecutive_errors = 0
         if not a.dry_run:
             save_ledger(ledger)  # 1件ごとに保存（途中失敗に強く）
+        if consecutive_errors >= 3:
+            print("[runner] 3件連続失敗のため中断（全体障害の可能性）")
+            break
 
     if a.dry_run:
-        print(f"[runner] dry-run 終了（{min(len(cands), a.limit)} 件が処理対象）")
+        print(f"[runner] dry-run 終了（{processed} 件を処理）")
         return
+    if done == 0 and errors >= 2:
+        for sid, attempts in error_attempts_before.items():
+            ledger["sessions"][sid]["attempts"] = attempts
+        save_ledger(ledger)
+        print(f"[runner] 成功0・エラー{errors}件のため全体障害と判断し、"
+              "この run の attempts 消費を取り消しました")
     if total_new:
         subprocess.run([sys.executable, os.path.join(config.repo_root(), "2-pipeline", "aggregate.py")], check=True)
         subprocess.run([sys.executable, os.path.join(config.repo_root(), "3-apply", "project.py")],
