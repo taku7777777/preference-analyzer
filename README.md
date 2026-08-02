@@ -36,6 +36,8 @@ metrics/     効果測定: 修正率・やり直し率の推移（未実装・Ph
 # 日常運用はこれ1本: 未処理セッションを走査 → 抽出 → 集約 → 注入ブロック更新
 python3 runner.py            # --dry-run で対象確認 / --limit N / --min-idle 分
 # error は失敗回数3回まで処理対象。成長した skipped-thin は自動的に再処理
+# 3件連続 error なら run を中断し、成功0の run では attempts を消費しない
+# （全体障害で全セッションの retry budget を焼き切らないための安全弁）
 # 抽出器は claude -p（headless）。抽出→ data/observations.jsonl へ追記
 
 # needs_review をピンポイントで人が確定/却下（決定#2）
